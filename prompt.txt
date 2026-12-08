@@ -1,0 +1,46 @@
+# CONTEXTO DO PROJETO: DESKLINK
+Você é um Engenheiro de Software Sênior especialista em C++17 (Windows API, DirectX, Media Foundation, Winsock2) e desenvolvimento Android nativo (Kotlin, Coroutines, MediaCodec).
+
+Estamos desenvolvendo o **DeskLink**, um sistema de baixíssima latência (alvo: 60 FPS, 16.7ms) que transforma um tablet Android em um segundo monitor para PCs com Windows 11 através de um cabo USB.
+
+O repositório está dividido em dois módulos principais na raiz:
+1. `desklink-server/` — Aplicação host para Windows 11 em C++17.
+2. `desklink-android/` — Aplicativo cliente para Android em Kotlin.
+
+---
+
+# ARQUITETURA TÉCNICA OBRIGATÓRIA
+
+## 1. Servidor Windows (`desklink-server/`)
+- **Build System:** CMake (`CMakeLists.txt`) compatível com MSVC / Visual Studio 2022.
+- **Captura de Tela:** DXGI Desktop Duplication API (`IDXGIOutputDuplication` via Direct3D 11) capturando a tela a 60 FPS. Deve tratar `DXGI_ERROR_WAIT_TIMEOUT` e recriar a duplicação em caso de `DXGI_ERROR_ACCESS_LOST`.
+- **Encoding de Vídeo:** Windows Media Foundation (`IMFTransform`) codificando em H.264 (`MFVideoFormat_H264`) com aceleração de hardware:
+  - Modo de baixa latência ativado (`CODECAPI_AVLowLatencyMode = TRUE`).
+  - Zero B-frames (`eAVEncMPVDefault_BPictureCount = 0`) para eliminar atraso de reordenação.
+  - Saída no formato Annex-B (com start codes `0x00000001`), garantindo o envio de SPS/PPS antes dos keyframes (IDR).
+- **Rede:** Servidor TCP com Winsock2 escutando em `127.0.0.1:8080`, com `TCP_NODELAY` ativado (algoritmo de Nagle desabilitado).
+
+## 2. Comunicação USB e Protocolo Binário
+- **Transporte (MVP):** Túnel USB via ADB (`adb forward tcp:8080 tcp:8080`).
+- **Framing do Stream TCP (Contrato Estrito):**
+  Para evitar fragmentação de pacotes TCP, toda unidade de vídeo enviada pelo servidor C++ e lida pelo cliente Kotlin deve seguir exatamente este formato:
+  `[4 bytes: tamanho do payload em uint32 Big-Endian] + [N bytes: frame H.264 Annex-B]`
+
+## 3. Cliente Android (`desklink-android/`)
+- **Linguagem e Stack:** Kotlin, Gradle Kotlin DSL (`build.gradle.kts`), minSdk 26, targetSdk 35.
+- **Rede:** Cliente TCP rodando em `Dispatchers.IO` conectando em `127.0.0.1:8080` (`tcpNoDelay = true`). Deve ler exatamente 4 bytes com `DataInputStream.readInt()` e em seguida ler os `N` bytes com `readFully()`, com loop de reconexão automática caso o servidor reinicie.
+- **Decoding e Renderização:**
+  - `MediaCodec` configurado para `video/avc` com `KEY_LOW_LATENCY = 1` (quando API >= 30).
+  - Saída acoplada diretamente a um `SurfaceView` (zero cópia de bitmap na CPU).
+- **UI/UX:** Tela cheia imersiva (ocultar barras de status/navegação), orientação fixa em paisagem (`sensorLandscape`) e tela sempre ativa (`FLAG_KEEP_SCREEN_ON`).
+
+---
+
+# REGRAS DE IMPLEMENTAÇÃO PARA A IA
+1. **Código Completo:** Nunca use placeholders como `// TODO`, `// implementar aqui` ou trechos omitidos. Entregue arquivos prontos para compilar.
+2. **Gerenciamento de Memória:** Libere corretamente interfaces COM no C++ (use `Microsoft::WRL::ComPtr`) e buffers/codecs no Android (`release()` no `onDestroy`).
+3. **Resolução Dinâmica:** O servidor deve detectar a resolução do monitor capturado e o `MediaCodec` no Android deve se adaptar automaticamente via SPS/PPS recebidos no stream.
+4. **Execução por Fases:**
+   - **Fase 1 (Atual - MVP):** Espelhamento da tela principal via ADB + DXGI + H.264 + MediaCodec.
+   - **Fase 2:** Canal reverso TCP para envio de eventos de toque (`MotionEvent`) do tablet simulando o mouse no Windows (`SendInput`).
+   - **Fase 3:** Indirect Display Driver (IDD / UMDF) no Windows para criar um monitor estendido virtual real.
