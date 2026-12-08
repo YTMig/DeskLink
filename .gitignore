@@ -1,0 +1,29 @@
+# Java build artifacts
+.gradle/
+build/
+android-client/.gradle/
+android-client/app/build/
+local.properties
+.idea/
+
+# CMake / Visual Studio
+build/
+out/
+CMakeFiles/
+CMakeCache.txt
+cmake-build-*/
+*.vcxproj
+*.sln
+*.suo
+*.user
+
+# Compiled files
+*.exe
+*.dll
+*.lib
+*.pdb
+*.obj
+
+# OS
+.DS_Store
+Thumbs.db
